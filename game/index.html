@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Auto-Garden Alchemist</title>
+    <style>
+        :root {
+            --bg: #0f0f0f;
+            --surface: #1a1a1a;
+            --primary: #66bb6a;
+            --accent: #ffca28;
+            --text: #f0f0f0;
+            --border: #333;
+        }
+
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body { 
+            font-family: 'Segoe UI', system-ui, sans-serif; 
+            background: var(--bg); color: var(--text); 
+            margin: 0; display: flex; justify-content: center; height: 100vh; overflow: hidden; 
+        }
+
+        #game-container { 
+            width: 100%; max-width: 450px; background: var(--surface); 
+            display: flex; flex-direction: column; 
+        }
+        
+        header { padding: 15px; border-bottom: 1px solid var(--border); text-align: center; }
+        #stats { display: flex; justify-content: space-around; margin-top: 10px; font-weight: bold; color: var(--accent); }
+
+        nav { display: flex; border-top: 1px solid var(--border); background: #111; }
+        nav button { flex: 1; padding: 15px; border: none; background: none; color: #777; font-weight: bold; }
+        nav button.active { color: var(--primary); border-top: 2px solid var(--primary); }
+
+        .tab-content { flex: 1; padding: 15px; overflow-y: auto; display: none; }
+        .tab-content.active { display: block; }
+
+        /* Auto-Growing Grid */
+        .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+        .plot { 
+            aspect-ratio: 1; background: #252525; border-radius: 12px; 
+            display: flex; flex-direction: column; align-items: center; justify-content: center; 
+            position: relative; font-size: 30px; transition: transform 0.1s;
+        }
+        .plot:active { transform: scale(0.95); }
+        .plot.ready { border: 2px solid var(--primary); box-shadow: 0 0 10px rgba(102, 187, 106, 0.3); }
+
+        .growth-bar { 
+            position: absolute; bottom: 8px; left: 10%; width: 80%; height: 4px; 
+            background: #333; border-radius: 2px; overflow: hidden; 
+        }
+        .growth-fill { height: 100%; background: var(--primary); width: 0%; transition: width 0.5s linear; }
+
+        /* Inventory */
+        .inv-scroll { display: flex; overflow-x: auto; gap: 8px; padding: 10px 0; }
+        .seed-card { 
+            flex: 0 0 auto; min-width: 60px; padding: 10px; background: #2a2a2a; 
+            border: 1px solid var(--border); border-radius: 8px; text-align: center;
+        }
+        .seed-card.selected { border-color: var(--primary); background: #1b2e1c; }
+
+        /* Lab & Shop */
+        .slot { width: 60px; height: 60px; border: 2px dashed #444; border-radius: 12px; font-size: 24px; display: flex; align-items: center; justify-content: center; }
+        .list-item { display: flex; justify-content: space-between; align-items: center; padding: 12px; background: #222; margin-bottom: 8px; border-radius: 8px; }
+        .btn { background: var(--primary); color: #000; border: none; padding: 12px; border-radius: 8px; font-weight: bold; width: 100%; cursor: pointer; }
+        
+        .msg { font-size: 0.85rem; color: var(--accent); text-align: center; margin-bottom: 10px; min-height: 1.2em; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <header>
+        <h3 style="margin:0">Garden Alchemist <small style="font-weight:normal; opacity:0.6">Auto-Grow</small></h3>
+        <div id="stats">
+            <span>💰 <span id="coins">50</span></span>
+            <span>🌱 <span id="inv-total">0</span></span>
+        </div>
+    </header>
+
+    <div id="garden" class="tab-content active">
+        <div class="msg" id="g-msg">Plant a seed to begin</div>
+        <div class="grid" id="grid"></div>
+        <p style="font-size: 11px; opacity:0.5; margin-top:15px">YOUR SEEDS:</p>
+        <div class="inv-scroll" id="g-inv"></div>
+    </div>
+
+    <div id="lab" class="tab-content">
+        <div class="msg" id="l-msg">Combine for rare species</div>
+        <div style="display:flex; justify-content:center; align-items:center; gap:15px; margin-bottom:20px">
+            <div class="slot" id="s0" onclick="clearSlot(0)"></div>
+            <span style="color:var(--primary)">+</span>
+            <div class="slot" id="s1" onclick="clearSlot(1)"></div>
+        </div>
+        <button class="btn" onclick="combine()">Transmute Seeds</button>
+        <div id="recipe-list" style="margin-top:20px; font-size:0.8rem; color:#888"></div>
+        <div class="inv-scroll" id="l-inv" style="margin-top:20px"></div>
+    </div>
+
+    <div id="shop" class="tab-content">
+        <div class="msg" id="s-msg">Buy more seeds</div>
+        <div id="shop-list"></div>
+    </div>
+
+    <nav>
+        <button onclick="tab('garden')" id="t-garden" class="active">GARDEN</button>
+        <button onclick="tab('lab')" id="t-lab">LAB</button>
+        <button onclick="tab('shop')" id="t-shop">SHOP</button>
+    </nav>
+</div>
+
+<script>
+    const SEEDS = {
+        'Carrot':   { e: '🥕', cost: 10, val: 18, time: 5 },
+        'Flower':   { e: '🌸', cost: 15, val: 25, time: 7 },
+        'Herb':     { e: '🌿', cost: 20, val: 35, time: 10 },
+        'Tomato':   { e: '🍅', cost: 40, val: 75, time: 15 },
+        'Mushroom': { e: '🍄', cost: 50, val: 100, time: 20 },
+        'Berry':    { e: '🫐', cost: 60, val: 130, time: 25 },
+        'Pumpkin':  { e: '🎃', cost: 100, val: 250, time: 40 },
+        'Golden':   { e: '✨', cost: 0, val: 600, time: 60 },
+        'Mega':     { e: '🌟', cost: 0, val: 1500, time: 100 },
+        'Cursed':   { e: '💀', cost: 0, val: -200, time: 10 }
+    };
+
+    const RECIPES = { 'Carrot+Carrot': 'Golden', 'Berry+Pumpkin': 'Mega', 'Flower+Herb': 'Tomato' };
+
+    let state = { coins: 50, inv: { 'Carrot': 3 }, plots: Array(9).fill(null).map(() => ({type:null, progress:0})), selected: null, lab: [], recipes: [] };
+
+    // --- AUTO-GROW LOOP ---
+    setInterval(() => {
+        state.plots.forEach(p => {
+            if (p.type && p.progress < 100) {
+                p.progress += (100 / SEEDS[p.type].time) / 10; // Progress every 100ms
+                if (p.progress > 100) p.progress = 100;
+            }
+        });
+        renderGrid();
+    }, 100);
+
+    function tab(id) {
+        document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+        document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+        document.getElementById(id).classList.add('active');
+        document.getElementById('t-'+id).classList.add('active');
+        refresh();
+    }
+
+    function renderGrid() {
+        const grid = document.getElementById('grid');
+        grid.innerHTML = '';
+        state.plots.forEach((p, i) => {
+            const d = document.createElement('div');
+            d.className = `plot ${p.progress >= 100 ? 'ready' : ''}`;
+            if (p.type) {
+                d.innerHTML = p.progress >= 100 ? SEEDS[p.type].e : '🌱';
+                d.innerHTML += `<div class="growth-bar"><div class="growth-fill" style="width:${p.progress}%"></div></div>`;
+            }
+            d.onclick = () => {
+                if (!p.type && state.selected && state.inv[state.selected] > 0) {
+                    p.type = state.selected; p.progress = 0; state.inv[state.selected]--;
+                } else if (p.type && p.progress >= 100) {
+                    state.coins += SEEDS[p.type].val;
+                    document.getElementById('g-msg').innerText = `Harvested ${p.type}!`;
+                    p.type = null; p.progress = 0;
+                }
+                refresh();
+            };
+            grid.appendChild(d);
+        });
+    }
+
+    function renderInv(containerId, isLab = false) {
+        const cont = document.getElementById(containerId);
+        cont.innerHTML = '';
+        for (let name in state.inv) {
+            if (state.inv[name] > 0) {
+                const d = document.createElement('div');
+                d.className = `seed-card ${state.selected === name ? 'selected' : ''}`;
+                d.innerHTML = `<div>${SEEDS[name].e}</div><div style="font-size:10px">${state.inv[name]}</div>`;
+                d.onclick = () => {
+                    if (isLab) {
+                        if (state.lab.length < 2) { state.lab.push(name); state.inv[name]--; }
+                    } else {
+                        state.selected = name;
+                    }
+                    refresh();
+                };
+                cont.appendChild(d);
+            }
+        }
+    }
+
+    function combine() {
+        if (state.lab.length < 2) return;
+        const key1 = state.lab[0]+'+'+state.lab[1], key2 = state.lab[1]+'+'+state.lab[0];
+        const res = RECIPES[key1] || RECIPES[key2] || (Math.random() > 0.8 ? 'Cursed' : 'Herb');
+        state.inv[res] = (state.inv[res] || 0) + 1;
+        if (RECIPES[key1] || RECIPES[key2]) {
+            const discovery = `📖 ${state.lab[0]} + ${state.lab[1]} = ${res}`;
+            if (!state.recipes.includes(discovery)) state.recipes.push(discovery);
+        }
+        document.getElementById('l-msg').innerText = `Transmuted into ${res}!`;
+        state.lab = [];
+        refresh();
+    }
+
+    function clearSlot(i) {
+        if (state.lab[i]) { state.inv[state.lab[i]]++; state.lab.splice(i,1); refresh(); }
+    }
+
+    function refresh() {
+        document.getElementById('coins').innerText = state.coins;
+        document.getElementById('inv-total').innerText = Object.values(state.inv).reduce((a,b)=>a+b,0);
+        document.getElementById('s0').innerText = state.lab[0] ? SEEDS[state.lab[0]].e : '';
+        document.getElementById('s1').innerText = state.lab[1] ? SEEDS[state.lab[1]].e : '';
+        document.getElementById('recipe-list').innerHTML = state.recipes.map(r => `<div>${r}</div>`).join('');
+        renderInv('g-inv');
+        renderInv('l-inv', true);
+        renderGrid();
+    }
+
+    const shopDiv = document.getElementById('shop-list');
+    for (let name in SEEDS) {
+        if (SEEDS[name].cost === 0) continue;
+        const row = document.createElement('div');
+        row.className = 'list-item';
+        row.innerHTML = `<span>${SEEDS[name].e} ${name}</span><button class="seed-card" onclick="buy('${name}')">${SEEDS[name].cost}💰</button>`;
+        shopDiv.appendChild(row);
+    }
+
+    window.buy = (name) => {
+        if (state.coins >= SEEDS[name].cost) {
+            state.coins -= SEEDS[name].cost;
+            state.inv[name] = (state.inv[name] || 0) + 1;
+            refresh();
+        }
+    };
+
+    refresh();
+</script>
+</body>
+</html>
